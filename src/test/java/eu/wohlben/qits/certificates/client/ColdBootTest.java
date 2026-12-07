@@ -66,9 +66,21 @@ class ColdBootTest {
     }
   }
 
+  /**
+   * The serial now, or null for a handshake dropped while the server swaps its TLS options (a
+   * Vert.x race on a connection accepted during the swap; a client retries).
+   */
+  private String servedOrNull() throws Exception {
+    try {
+      return served().getSerialNumber().toString(16);
+    } catch (javax.net.ssl.SSLException dropped) {
+      return null;
+    }
+  }
+
   private void awaitServed(String serial) throws Exception {
     long deadline = System.currentTimeMillis() + 20_000;
-    while (!serial.equals(served().getSerialNumber().toString(16)) && System.currentTimeMillis() < deadline) {
+    while (!serial.equals(servedOrNull()) && System.currentTimeMillis() < deadline) {
       Thread.sleep(100);
     }
     assertEquals(serial, served().getSerialNumber().toString(16));

@@ -40,6 +40,9 @@ final class Pem {
     if (pem == null || pem.isBlank()) {
       throw new IllegalArgumentException("no certificate");
     }
+    if (pem.length() > CertificatesApi.MAX_BODY) {
+      throw new IllegalArgumentException("the chain is longer than " + CertificatesApi.MAX_BODY + " characters");
+    }
     try {
       Collection<? extends Certificate> read =
           CertificateFactory.getInstance("X.509")
@@ -62,6 +65,9 @@ final class Pem {
   static PrivateKey key(String pem) {
     if (pem == null) {
       throw new IllegalArgumentException("no key");
+    }
+    if (pem.length() > 2 * Der.MAX_INPUT) {
+      throw new IllegalArgumentException("the key is longer than " + 2 * Der.MAX_INPUT + " characters");
     }
     Matcher block = KEY_BLOCK.matcher(pem);
     if (!block.find()) {

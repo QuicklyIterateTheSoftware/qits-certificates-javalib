@@ -120,8 +120,20 @@ final class Der {
   /** One element read: its tag, and its content. */
   record Element(int tag, byte[] content, byte[] encoded) {}
 
-  /** The elements one after another in {@code der}. Throws on a malformed length. */
+  /** The most bytes {@link #read} accepts: a key or a placeholder is a few kilobytes. */
+  static final int MAX_INPUT = 64 * 1024;
+
+  /**
+   * The elements one after another in {@code der}, one level deep: it never descends, so nesting
+   * cannot exhaust the stack. A caller that steps into an element reads its content again, and no
+   * caller here goes deeper than two levels. Throws {@link IllegalArgumentException} on a
+   * malformed or oversized input. Every bound is checked as {@code length > der.length - at},
+   * which cannot overflow.
+   */
   static List<Element> read(byte[] der) {
+    if (der.length > MAX_INPUT) {
+      throw new IllegalArgumentException("DER longer than " + MAX_INPUT + " bytes");
+    }
     List<Element> elements = new ArrayList<>();
     int at = 0;
     while (at < der.length) {
@@ -133,15 +145,18 @@ final class Der {
       int length = der[at++] & 0xff;
       if (length >= 0x80) {
         int count = length & 0x7f;
-        if (count == 0 || count > 4 || at + count > der.length) {
+        if (count == 0 || count > 4 || count > der.length - at) {
           throw new IllegalArgumentException("unsupported DER length");
         }
-        length = 0;
+        long wide = 0;
         for (int i = 0; i < count; i++) {
-          length = (length << 8) | (der[at++] & 0xff);
+          wide = (wide << 8) | (der[at++] & 0xff);
         }
-      }
-      if (length < 0 || at + length > der.length) {
+        if (wide > der.length - at) {
+          throw new IllegalArgumentException("truncated DER");
+        }
+        length = (int) wide;
+      } else if (length > der.length - at) {
         throw new IllegalArgumentException("truncated DER");
       }
       byte[] content = new byte[length];

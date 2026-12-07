@@ -74,13 +74,23 @@ class InMemoryReloadTest {
     }
   }
 
+  /** The serial now, or null for a handshake dropped while the server swaps (a client retries). */
+  private BigInteger servedOrNull() throws Exception {
+    try {
+      return served();
+    } catch (javax.net.ssl.SSLException dropped) {
+      return null;
+    }
+  }
+
   private void awaitServed(BigInteger serial) throws Exception {
     long deadline = System.currentTimeMillis() + 15_000;
-    BigInteger now = served();
+    BigInteger now = servedOrNull();
     while (!serial.equals(now) && System.currentTimeMillis() < deadline) {
       Thread.sleep(100);
-      now = served();
+      now = servedOrNull();
     }
+    now = served();
     assertEquals(serial.toString(16), now.toString(16));
   }
 

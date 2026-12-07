@@ -1,6 +1,7 @@
 package eu.wohlben.qits.certificates.client;
 
 import io.vertx.core.json.JsonObject;
+import java.io.InputStream;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -78,15 +79,26 @@ public final class CertificatesApi {
     if (ifNoneMatch != null && !ifNoneMatch.isBlank()) {
       request.header("If-None-Match", ifNoneMatch);
     }
-    HttpResponse<byte[]> response = client.send(request.build(), HttpResponse.BodyHandlers.ofByteArray());
-    if (response.statusCode() != 200) {
-      return new Reply(response.statusCode(), null);
+    HttpResponse<InputStream> response =
+        client.send(request.build(), HttpResponse.BodyHandlers.ofInputStream());
+    try (InputStream body = response.body()) {
+      if (response.statusCode() != 200) {
+        return new Reply(response.statusCode(), null);
+      }
+      long declared = response.headers().firstValueAsLong("Content-Length").orElse(-1);
+      if (declared > MAX_BODY) {
+        throw new java.io.IOException("the answer declares " + declared + " bytes, more than " + MAX_BODY);
+      }
+      // Never more than the cap is held in memory, whatever the server sends or declares.
+      byte[] read = body.readNBytes(MAX_BODY + 1);
+      if (read.length > MAX_BODY) {
+        throw new java.io.IOException("the answer is longer than " + MAX_BODY + " bytes");
+      }
+      if (read.length == 0) {
+        throw new java.io.IOException("the answer is empty");
+      }
+      return new Reply(200, parse(new String(read, java.nio.charset.StandardCharsets.UTF_8)));
     }
-    byte[] body = response.body();
-    if (body == null || body.length > MAX_BODY) {
-      throw new java.io.IOException("the answer is empty or longer than " + MAX_BODY + " bytes");
-    }
-    return new Reply(200, parse(new String(body, java.nio.charset.StandardCharsets.UTF_8)));
   }
 
   /** A1's body. Throws with no part of the body in the message: it holds the key. */

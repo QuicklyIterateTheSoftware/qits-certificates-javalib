@@ -352,6 +352,36 @@ class KeeperTest {
     assertEquals(CertificateKind.PUBLIC, keeper.held().kind());
   }
 
+  @Test
+  void aPassThatThrowsAnErrorIsAFailure_notTheEndOfTheLoop() throws Exception {
+    AtomicInteger thrown = new AtomicInteger();
+    Issued letsEncrypt = publicLeaf(0x80, Duration.ofDays(30));
+    Keeper.Fetcher throwing =
+        (tags, fresh) -> {
+          if (thrown.getAndIncrement() < 2) {
+            throw thrown.get() == 1 ? new StackOverflowError() : new OutOfMemoryError("crafted");
+          }
+          return api.fetch(tags, fresh);
+        };
+    keeper = new Keeper(Placeholder.create(SERVED, clock.get()), throwing, access, clock::get, SERVED, DOMAIN, Duration.ofMinutes(10));
+    assertEquals(Outcome.FAILED, keeper.passSafely(false));
+    api.serve(letsEncrypt, false);
+    keeper.start("keeper-test");
+    long deadline = System.currentTimeMillis() + 10_000;
+    while (keeper.held().kind() != CertificateKind.PUBLIC && System.currentTimeMillis() < deadline) {
+      Thread.sleep(50);
+    }
+    assertEquals(CertificateKind.PUBLIC, keeper.held().kind());
+    assertTrue(thrown.get() >= 3, "the loop ran after the second throw: " + thrown.get());
+  }
+
+  @Test
+  void anOversizedEventPayloadIsRefused() throws Exception {
+    Keeper keeper = running(file(publicLeaf(0x90, Duration.ofDays(60))));
+    String big = "{\"kind\":\"public\",\"pad\":\"" + " ".repeat(CertificatesApi.MAX_BODY) + "\"}";
+    assertThrows(IllegalArgumentException.class, () -> keeper.handleEvent("CertificateIssued", big));
+  }
+
   private void awaitCalls(int count) throws InterruptedException {
     long deadline = System.currentTimeMillis() + 5000;
     while (api.calls.get() < count && System.currentTimeMillis() < deadline) {

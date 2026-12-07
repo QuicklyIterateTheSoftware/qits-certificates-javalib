@@ -165,6 +165,9 @@ final class Keeper {
         wakes.poll(wait.toMillis(), TimeUnit.MILLISECONDS);
       } catch (InterruptedException stopped) {
         return;
+      } catch (Throwable unexpected) {
+        // Nothing above throws; if it ever does, the loop still lives.
+        LOG.errorf("the public certificate loop's wait failed with %s", unexpected.toString());
       }
     }
   }
@@ -186,11 +189,19 @@ final class Keeper {
     return wait;
   }
 
+  /**
+   * One pass that never throws: any {@link Throwable} from one bad answer (a deeply nested
+   * structure, an exhausted heap) is logged and counts as {@code FAILED}, so the next pass still
+   * runs and renewal never stops for good.
+   */
   Outcome passSafely(boolean renew) {
     try {
       return pass(renew);
-    } catch (RuntimeException unexpected) {
-      failed("the pass failed: " + unexpected.getClass().getSimpleName());
+    } catch (Throwable unexpected) {
+      LOG.errorf(
+          "a pass for the public certificate failed with %s; the loop goes on and keeps %s",
+          unexpected.getClass().getName(), held.serial());
+      failing = true;
       return last = Outcome.FAILED;
     }
   }
@@ -377,6 +388,9 @@ final class Keeper {
     if (!PublicCertificateHolder.EVENT_ISSUED.equals(name)
         && !PublicCertificateHolder.EVENT_EXPIRING.equals(name)) {
       return false;
+    }
+    if (payload == null || payload.length() > CertificatesApi.MAX_BODY) {
+      throw new IllegalArgumentException(name + " is empty or longer than " + CertificatesApi.MAX_BODY);
     }
     JsonObject event;
     try {

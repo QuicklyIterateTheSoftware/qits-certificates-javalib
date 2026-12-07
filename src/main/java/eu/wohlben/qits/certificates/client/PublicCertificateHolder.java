@@ -258,8 +258,8 @@ public class PublicCertificateHolder implements CertificateSource {
       String serial = value(SERIAL).orElse(null);
       HeldCertificate held =
           HeldCertificate.check(
-              Files.readString(Path.of(certFile.get()), StandardCharsets.US_ASCII),
-              Files.readString(Path.of(keyFile.get()), StandardCharsets.US_ASCII),
+              readCapped(Path.of(certFile.get())),
+              readCapped(Path.of(keyFile.get())),
               null,
               false,
               HeldCertificate.Origin.FILES,
@@ -275,12 +275,23 @@ public class PublicCertificateHolder implements CertificateSource {
       return Optional.of(held);
     } catch (HeldCertificate.Refused refused) {
       LOG.warnf("the deployer's certificate is not served: %s; starting with a placeholder", refused.getMessage());
-    } catch (IOException | RuntimeException unreadable) {
+    } catch (IOException | RuntimeException | StackOverflowError unreadable) {
       LOG.warnf(
           "the deployer's certificate files cannot be read (%s); starting with a placeholder",
           unreadable.getClass().getSimpleName());
     }
     return Optional.empty();
+  }
+
+  /** A deployer file, never more than {@link CertificatesApi#MAX_BODY} bytes of it. */
+  static String readCapped(Path file) throws IOException {
+    try (java.io.InputStream in = Files.newInputStream(file)) {
+      byte[] read = in.readNBytes(CertificatesApi.MAX_BODY + 1);
+      if (read.length > CertificatesApi.MAX_BODY) {
+        throw new IOException(file + " is longer than " + CertificatesApi.MAX_BODY + " bytes");
+      }
+      return new String(read, StandardCharsets.US_ASCII);
+    }
   }
 
   private Optional<String> value(String name) {
