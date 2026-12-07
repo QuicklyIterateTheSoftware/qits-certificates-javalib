@@ -1,0 +1,37 @@
+package eu.wohlben.qits.certificates.client;
+
+import io.smallrye.config.ConfigMapping;
+import io.smallrye.config.WithDefault;
+import java.time.Duration;
+import java.util.Optional;
+
+/**
+ * {@code qits.certificates.client.*}. Every default here is a mapping default, which SmallRye
+ * keeps at ordinal {@code Integer.MIN_VALUE}: below the service's {@code application.properties}
+ * in both builds (250 on the JVM, 0 as "Runtime Values" in a native image). This library ships no
+ * config source of its own, so a key the service sets always wins (NativeResolutionTest).
+ */
+@ConfigMapping(prefix = "qits.certificates.client")
+public interface ClientConfig {
+
+  /**
+   * Whether the holder fetches from qits-certificates. Unset: it starts when a TLS listener
+   * follows it (qits-ingress-core does that when the deployer handed the service the certificate).
+   * {@code true}: at startup, for a service that uses the holder without qits-ingress-core.
+   * {@code false}: never; the deployer's files are served as they are.
+   */
+  Optional<Boolean> enabled();
+
+  /** API A1: qits-certificates' 8443 TLS listener, by wire alias. Must be https. */
+  @WithDefault(
+      "https://${QITS_ENVIRONMENT:dev}-qits-certificates:8443/certificates/api/public-certificate")
+  String url();
+
+  /** How often A1 is asked again (with {@code If-None-Match}) once it answered. 0 turns it off. */
+  @WithDefault("10m")
+  Duration poll();
+
+  /** One request's timeout. */
+  @WithDefault("10s")
+  Duration timeout();
+}

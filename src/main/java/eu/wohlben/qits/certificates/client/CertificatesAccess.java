@@ -1,0 +1,29 @@
+package eu.wohlben.qits.certificates.client;
+
+import eu.wohlben.qits.trust.BearerSource;
+import java.security.cert.TrustAnchor;
+import java.util.Set;
+import javax.net.ssl.X509TrustManager;
+
+/**
+ * What the holder needs to reach qits-certificates and to judge an answer. The default bean,
+ * {@link PlatformAccess}, takes everything from qits-trust-core and the JDK. A test replaces it
+ * with its own {@code @ApplicationScoped} bean.
+ */
+public interface CertificatesAccess {
+
+  /** The service's own bearer ({@code qits:system}); {@code fresh} mints a new one after a 401. */
+  BearerSource.Lookup bearer(boolean fresh);
+
+  /**
+   * Checks the server certificate of qits-certificates' 8443 listener: the platform anchors
+   * alone, never a public CA.
+   */
+  X509TrustManager apiTrust();
+
+  /** The roots a public certificate chains to: the JDK's trust store. */
+  Set<TrustAnchor> publicRoots();
+
+  /** The platform anchors, which a temporary certificate chains to. */
+  Set<TrustAnchor> platformAnchors();
+}

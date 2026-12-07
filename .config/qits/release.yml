@@ -1,0 +1,14 @@
+# How this repository releases: the maven-library recipe (qits-ci-service
+# ci/src/main/resources/release-archetypes/maven-library.yml). One module at the root, one jar.
+archetype: maven-library
+artifacts:
+  - { type: maven, name: "eu.wohlben.qits:qits-certificates-client", sbom: target/sbom.json }
+
+# The consumer pact this library writes, in `pacts/`: API A1 of qits-certificates-service, asked by
+# the holder's fetch loop (CertificatesServicePactTest). The platform packs it as
+# eu.wohlben.qits:qits-certificates-javalib-pacts-qits-certificates-service and publishes it only
+# when it changed. The library serves no HTTP API, so it records no golden masters.
+contracts:
+  application: qits-certificates-javalib
+  pacts:
+    qits-certificates-service: { packages: [maven] }

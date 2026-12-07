@@ -1,0 +1,167 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <!-- qits-certificates-client (qits-3258, feature qits-3275): a service holds the platform's
+         public certificate in memory, fetched from qits-certificates, and swaps it without a
+         restart. It is the CertificateSource of qits-ingress-core.
+
+         ONE MODULE: the root pom is the library. A clone of this repository alone must build:
+         `./mvnw verify` is the gate. Versions follow the sibling libraries (Quarkus, JDK release,
+         pact-jvm through qits-pact-consumer). No quarkus-maven-plugin: nothing here is an
+         application; quarkus-junit5 augments from the class path at test time.
+
+         DEPENDENCY DIRECTION: this library depends on qits-integrations-quarkus-javalib
+         (qits-ingress-core for the CertificateSource seam, qits-trust-core for the platform
+         anchors and the bearer). Never the reverse: that repository would then depend on one
+         that depends on it. -->
+    <groupId>eu.wohlben.qits</groupId>
+    <artifactId>qits-certificates-client</artifactId>
+    <version>2026.1207.0</version>
+    <packaging>jar</packaging>
+    <name>qits-certificates-client</name>
+
+    <properties>
+        <maven.compiler.release>25</maven.compiler.release>
+        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+        <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
+
+        <quarkus.platform.artifact-id>quarkus-bom</quarkus.platform.artifact-id>
+        <quarkus.platform.group-id>io.quarkus.platform</quarkus.platform.group-id>
+        <quarkus.platform.version>3.40.1</quarkus.platform.version>
+
+        <!-- The platform's Quarkus glue, each module at its own newest release (a module is
+             published only when it changed). Exact pins; qits-maintenance bumps them. -->
+        <qits.ingress-core.version>2026.1207.153532</qits.ingress-core.version>
+        <qits.trust-core.version>2026.1129.90331</qits.trust-core.version>
+
+        <!-- The consumer pact (test scope): qits-pact-consumer brings pact-jvm 4.6.21, and the
+             provider's recorded answers come from qits-certificates-service's golden masters. -->
+        <qits.pact-consumer.version>2026.1205.2328</qits.pact-consumer.version>
+        <qits.certificates-golden-masters.version>2026.1207.165839</qits.certificates-golden-masters.version>
+
+        <!-- Where the platform publishes. CI overrides it (-Dqits.maven.repository.url). -->
+        <qits.maven.repository.url>https://registry.qits.wohlben.eu/artifacts/maven/maven</qits.maven.repository.url>
+
+        <compiler-plugin.version>3.15.0</compiler-plugin.version>
+        <surefire-plugin.version>3.5.4</surefire-plugin.version>
+        <jandex-plugin.version>3.4.0</jandex-plugin.version>
+
+        <!-- Surefire's @{argLine} has no value unless something (jacoco/quarkus) sets it. -->
+        <argLine/>
+    </properties>
+
+    <dependencyManagement>
+        <dependencies>
+            <dependency>
+                <groupId>${quarkus.platform.group-id}</groupId>
+                <artifactId>${quarkus.platform.artifact-id}</artifactId>
+                <version>${quarkus.platform.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
+
+    <dependencies>
+        <dependency>
+            <!-- CertificateSource and PemPair: the seam this library fills. Its WildcardTls
+                 reloads the TLS configuration `qits-wildcard` when the source has a new pair. -->
+            <groupId>eu.wohlben.qits</groupId>
+            <artifactId>qits-ingress-core</artifactId>
+            <version>${qits.ingress-core.version}</version>
+        </dependency>
+        <dependency>
+            <!-- PlatformTrust (the anchors the 8443 listener chains to) and OidcBearerSource (the
+                 service's own qits:system bearer from the `qits` oidc client). -->
+            <groupId>eu.wohlben.qits</groupId>
+            <artifactId>qits-trust-core</artifactId>
+            <version>${qits.trust-core.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>io.quarkus</groupId>
+            <artifactId>quarkus-arc</artifactId>
+        </dependency>
+        <dependency>
+            <!-- The readiness check `public-certificate`. -->
+            <groupId>io.quarkus</groupId>
+            <artifactId>quarkus-smallrye-health</artifactId>
+        </dependency>
+        <dependency>
+            <!-- JsonObject for the API's answer and the event payloads; already on the path
+                 through qits-ingress-core. -->
+            <groupId>io.vertx</groupId>
+            <artifactId>vertx-core</artifactId>
+        </dependency>
+
+        <dependency>
+            <groupId>io.quarkus</groupId>
+            <artifactId>quarkus-junit5</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <!-- Tests only: the generated CAs, chains and leaves. The version is the Quarkus BOM's. -->
+            <groupId>org.bouncycastle</groupId>
+            <artifactId>bcpkix-jdk18on</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>eu.wohlben.qits</groupId>
+            <artifactId>qits-pact-consumer</artifactId>
+            <version>${qits.pact-consumer.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>eu.wohlben.qits</groupId>
+            <artifactId>qits-certificates-golden-masters</artifactId>
+            <version>${qits.certificates-golden-masters.version}</version>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
+    <repositories>
+        <!-- The platform's own Maven repository. The id must stay `qits-maven`: it is what a
+             cached copy is recorded under, and what .qits-maven-settings.xml mirrors. -->
+        <repository>
+            <id>qits-maven</id>
+            <url>${qits.maven.repository.url}</url>
+        </repository>
+    </repositories>
+
+    <build>
+        <plugins>
+            <plugin>
+                <artifactId>maven-compiler-plugin</artifactId>
+                <version>${compiler-plugin.version}</version>
+                <configuration>
+                    <parameters>true</parameters>
+                </configuration>
+            </plugin>
+            <plugin>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <version>${surefire-plugin.version}</version>
+                <configuration>
+                    <systemPropertyVariables>
+                        <java.util.logging.manager>org.jboss.logmanager.LogManager</java.util.logging.manager>
+                    </systemPropertyVariables>
+                </configuration>
+            </plugin>
+            <plugin>
+                <!-- A consuming application finds the beans through this index. -->
+                <groupId>io.smallrye</groupId>
+                <artifactId>jandex-maven-plugin</artifactId>
+                <version>${jandex-plugin.version}</version>
+                <executions>
+                    <execution>
+                        <id>make-index</id>
+                        <goals>
+                            <goal>jandex</goal>
+                        </goals>
+                    </execution>
+                </executions>
+            </plugin>
+        </plugins>
+    </build>
+</project>

@@ -1,20 +1,109 @@
-# This repository
+# qits-certificates-client
 
-> Replace this file with a description of what this component is and does.
+A Quarkus service holds the platform's public wildcard certificate in memory. It gets the
+certificate from qits-certificates and swaps in a new one without a restart (qits-3258).
 
-This is a **component repository** of a qits project. It was created blank and attached to its
-project's wrapper repository as a submodule, at `components/<component>/<repository>` — the
-directory says which component it belongs to, and its name tells a reader the role it plays
-(`-service`, `-daemon`, `-frontend`, `-app`, `-cli`, `-oci`, `-javalib`/`-jslib`). The name decides
-nothing: what kind of component it is is stated in `.config/qits/repository.yml`
-(`repository: { archetype: DAEMON }`) or when it is created.
+Maven: `eu.wohlben.qits:qits-certificates-client`. The Go counterpart is the package `tlscert` in
+qits-integrations-golib.
 
-The wrapper is the project: a repository that is not one of its `.gitmodules` entries is not part of
-the project, and reconciling the wrapper is what puts a stray one back.
+## Use it
 
-## Files
+1. Declare `tls: wildcard` in the service's `.config/qits/deployments.yml`. The deployer then
+   hands the service the certificate files and turns on qits-ingress-core's TLS listener.
+2. Add this dependency. Remove `certificate_reload: restart` if the service has it: the default,
+   `memory`, is right now.
+3. Give the service the oidc client `qits` (`idp:client`), as every service has. The fetch uses
+   its `qits:system` bearer.
 
-- `.config/qits/repository.yml` — this repository's qits configuration: its actions and bootstrap
-  chain. It is read in-container per workspace from your branch's checkout, so editing it is an
-  ordinary commit.
-- `.gitignore` — build output and local state, per language. Add yours as the component grows.
+That is all. `PublicCertificateHolder` is a `CertificateSource` bean, so it replaces
+qits-ingress-core's file source. When it takes a new certificate, qits-ingress-core reloads the TLS
+configuration `qits-wildcard`. The next handshake gets the new certificate.
+
+### Events (optional)
+
+A service with qits-eventstream can react to qits-certificates' events at once. Add a listener:
+
+```java
+@ApplicationScoped
+class CertificateEvents implements QitsRawEventListener {
+  @Inject PublicCertificateHolder holder;
+  public Set<String> signatures() { return PublicCertificateHolder.EVENTS; }
+  public void onFrame(EventFrame frame) { holder.handleEvent(frame.name(), frame.payload()); }
+}
+```
+
+Without it, the poll and the deadline still keep the certificate current.
+
+### For a TLS listener of the service's own
+
+Set `qits.certificates.client.enabled=true`. Read the certificate with `holder.held()` and listen
+with `holder.onChange(...)`.
+
+## What it does
+
+**At start**, in this order:
+
+1. It serves the deployer's files (`QITS_TLS_CERT_FILE`, `QITS_TLS_KEY_FILE`).
+2. It fetches from qits-certificates. It retries after 1 s, doubling up to 30 s.
+3. If neither gave a certificate, it serves a self-signed placeholder. The readiness check
+   `public-certificate` is DOWN until a real certificate arrives.
+
+**Later**, it fetches again:
+
+- every `poll` (10 minutes), with `If-None-Match`;
+- 7 days before the held certificate ends;
+- on `CertificateIssued`, when the new certificate covers a name the service serves
+  (`QITS_SERVED_HOSTS`) and the held one does not;
+- on `CertificateExpiring`, when it names the held serial and a newer one exists.
+
+**What it takes.** Every answer is checked first:
+
+- the chain and key read, and the key belongs to the leaf;
+- the serial in the answer is the leaf's;
+- the leaf is valid now;
+- every name lies inside `QITS_DOMAIN`;
+- the leaf covers at least one served name;
+- the chain leads to a public root (Let's Encrypt) or, for a temporary certificate, to the
+  platform anchors.
+
+Then these rules decide:
+
+- A temporary certificate is never taken while a public one is held.
+- While only a temporary one is held, a public one replaces it at once.
+- A certificate never replaces one that ends later.
+- A newer public certificate is taken only if it adds a served name, or the held one ends within
+  7 days, or an event asked for it. Without `QITS_SERVED_HOSTS`, every newer one is taken.
+
+**The fetch** goes only to an `https` URL. The server must chain to the platform anchors; no public
+CA is trusted for it. The service's own bearer goes with it. After a 401 it gets a new bearer once.
+The key is never logged.
+
+## Settings
+
+All are optional. A key the service sets always wins: the library ships no config source, only
+mapping defaults.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `qits.certificates.client.enabled` | unset | Unset: fetch when a TLS listener uses the holder. `true`: fetch from start. `false`: never fetch. |
+| `qits.certificates.client.url` | `https://${QITS_ENVIRONMENT:dev}-qits-certificates:8443/certificates/api/public-certificate` | API A1. Must be `https`. |
+| `qits.certificates.client.poll` | `10m` | Time between fetches. `0` turns the poll off. |
+| `qits.certificates.client.timeout` | `10s` | One request's timeout. |
+
+From the deployer: `QITS_TLS_CERT_FILE`, `QITS_TLS_KEY_FILE`, `QITS_RESOURCE_CERTIFICATE_SERIAL`,
+`QITS_SERVED_HOSTS`, `QITS_DOMAIN`.
+
+## Build
+
+```
+./mvnw verify
+```
+
+The suite needs no docker and no network. It makes its own CAs, runs a fake qits-certificates and
+checks the pact against pact-jvm's mock server.
+
+## Contract
+
+`pacts/qits-certificates-javalib_qits-certificates-service.json` is the consumer pact against API
+A1. It is built from qits-certificates-service's golden masters. Run the suite with
+`-Dgolden.update=true` to rewrite it.
