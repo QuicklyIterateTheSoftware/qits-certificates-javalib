@@ -239,6 +239,22 @@ class KeeperTest {
   }
 
   @Test
+  void afterASwapTheLoopAsksAgainAtOnceWithTheNewSerial() throws Exception {
+    Issued fetched = publicLeaf(0x30, Duration.ofDays(60));
+    keeper(Placeholder.create(SERVED, clock.get()), SERVED, Duration.ofHours(1));
+    api.serve(fetched, false);
+    keeper.start("keeper-test");
+    String acknowledgement = "\"" + fetched.serial() + "\"";
+    long until = System.nanoTime() + Duration.ofSeconds(5).toNanos();
+    while (!api.ifNoneMatch.contains(acknowledgement) && System.nanoTime() < until) {
+      Thread.sleep(5);
+    }
+    assertEquals(List.of("null", acknowledgement), api.ifNoneMatch, "the 304 acknowledges the swap");
+    Thread.sleep(50);
+    assertEquals(2, api.calls.get(), "then it waits for the poll");
+  }
+
+  @Test
   void theWaitIsThePollButNeverPastTheDeadline() throws Exception {
     Keeper keeper = keeper(file(publicLeaf(19, Duration.ofDays(7).plusMinutes(5))));
     Duration wait = keeper.nextWait();

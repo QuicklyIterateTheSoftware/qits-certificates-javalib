@@ -147,6 +147,7 @@ final class Keeper {
 
   private void run() {
     Duration backoff = FIRST_BACKOFF;
+    boolean acknowledging = false;
     while (thread == Thread.currentThread() && !Thread.currentThread().isInterrupted()) {
       boolean renew = renewAsked.getAndSet(false);
       Outcome outcome = passSafely(renew);
@@ -157,7 +158,14 @@ final class Keeper {
         }
         wait = backoff;
         backoff = backoff.multipliedBy(2).compareTo(MAX_BACKOFF) > 0 ? MAX_BACKOFF : backoff.multipliedBy(2);
+      } else if (outcome == Outcome.TAKEN && !acknowledging) {
+        // Ask again at once with the new serial: qits-certificates counts that 304 as taken and
+        // stops warning this service (CertificateExpiring) about the old one.
+        acknowledging = true;
+        backoff = FIRST_BACKOFF;
+        wait = Duration.ZERO;
       } else {
+        acknowledging = false;
         backoff = FIRST_BACKOFF;
         wait = nextWait();
       }

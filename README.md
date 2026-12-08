@@ -10,8 +10,10 @@ qits-integrations-golib.
 
 1. Declare `tls: wildcard` in the service's `.config/qits/deployments.yml`. The deployer then
    hands the service the certificate files and turns on qits-ingress-core's TLS listener.
-2. Add this dependency. Remove `certificate_reload: restart` if the service has it: the default,
-   `memory`, is right now.
+2. Add this dependency, and write `certificate_reload: memory` in place of
+   `certificate_reload: restart`. Only an explicit `memory` tells the deployer not to redeploy the
+   service for a new certificate; without the key it still redeploys every `tls: wildcard`
+   service once per serial (this needs the deployer change of qits-3258, part D).
 3. Give the service the oidc client `qits` (`idp:client`), as every service has. The fetch uses
    its `qits:system` bearer.
 
@@ -73,6 +75,10 @@ Then these rules decide:
 - A certificate never replaces one that ends later.
 - A newer public certificate is taken only if it adds a served name, or the held one ends within
   7 days, or an event asked for it. Without `QITS_SERVED_HOSTS`, every newer one is taken.
+
+**Acknowledgement.** Right after a swap it asks once more with the new serial. qits-certificates
+counts that 304 as taken and stops warning the service (`CertificateExpiring`) about the old one.
+While it ignores a newer certificate it sends both serials, which acknowledges nothing.
 
 **The fetch** goes only to an `https` URL. The server must chain to the platform anchors; no public
 CA is trusted for it. The service's own bearer goes with it. After a 401 it gets a new bearer once.
