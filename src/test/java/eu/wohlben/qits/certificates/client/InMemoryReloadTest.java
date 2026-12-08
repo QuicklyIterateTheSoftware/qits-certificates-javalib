@@ -74,23 +74,14 @@ class InMemoryReloadTest {
     }
   }
 
-  /** The serial now, or null for a handshake dropped while the server swaps (a client retries). */
-  private BigInteger servedOrNull() throws Exception {
-    try {
-      return served();
-    } catch (javax.net.ssl.SSLException dropped) {
-      return null;
-    }
-  }
-
+  /** Waits for a new handshake to present {@code serial}. Every handshake on the way must succeed. */
   private void awaitServed(BigInteger serial) throws Exception {
     long deadline = System.currentTimeMillis() + 15_000;
-    BigInteger now = servedOrNull();
+    BigInteger now = served();
     while (!serial.equals(now) && System.currentTimeMillis() < deadline) {
-      Thread.sleep(100);
-      now = servedOrNull();
+      Thread.sleep(20);
+      now = served();
     }
-    now = served();
     assertEquals(serial.toString(16), now.toString(16));
   }
 
@@ -190,6 +181,60 @@ class InMemoryReloadTest {
     DeployerResource.certificates.serve(wider, false);
     assertTrue(holder.handleEvent(PublicCertificateHolder.EVENT_ISSUED, issued(wider, false)));
     awaitServed(wider.leaf().getSerialNumber());
+  }
+
+  @Test
+  @Order(7)
+  void noHandshakeFailsWhileTheCertificateIsSwappedAndNothingIsReloaded() throws Exception {
+    Issued widest =
+        TestPki.PUBLIC_INTERMEDIATE.leaf(
+            0x1005, Duration.ofDays(150), List.of(TestPki.DOMAIN, "*." + TestPki.DOMAIN, "*.qits." + TestPki.DOMAIN, "*.dev.acme." + TestPki.DOMAIN, "*.prod.acme." + TestPki.DOMAIN));
+    java.util.concurrent.atomic.AtomicInteger handshakes = new java.util.concurrent.atomic.AtomicInteger();
+    java.util.List<Throwable> failures = new java.util.concurrent.CopyOnWriteArrayList<>();
+    java.util.concurrent.atomic.AtomicBoolean stop = new java.util.concurrent.atomic.AtomicBoolean();
+    Thread client =
+        Thread.ofPlatform()
+            .start(
+                () -> {
+                  while (!stop.get()) {
+                    try {
+                      served();
+                      handshakes.incrementAndGet();
+                    } catch (Throwable failed) {
+                      failures.add(failed);
+                    }
+                  }
+                });
+    try {
+      await(() -> handshakes.get() > 20, "handshakes before the swap");
+      // Covers no served name the held one lacks, but the held one is replaced on request.
+      DeployerResource.certificates.serve(widest, false);
+      holder.refresh();
+      awaitServed(widest.leaf().getSerialNumber());
+      int at = handshakes.get();
+      await(() -> handshakes.get() > at + 20, "handshakes after the swap");
+    } finally {
+      stop.set(true);
+      client.join();
+    }
+    assertEquals(List.of(), failures, "a handshake failed during the swap");
+    assertEquals(0, ReloadWatch.reloads.get(), "the TLS configuration was reloaded");
+    assertFalse(
+        registry.get(eu.wohlben.qits.ingress.tls.WildcardTls.NAME).orElseThrow().getKeyStoreOptions()
+            instanceof io.vertx.core.net.PemKeyCertOptions,
+        "the key manager serves 443, not a key store built from PEM");
+  }
+
+  @Inject io.quarkus.tls.TlsConfigurationRegistry registry;
+
+  /** Counts reloads of any TLS configuration: with the key manager there are none. */
+  @jakarta.enterprise.context.ApplicationScoped
+  static class ReloadWatch {
+    static final java.util.concurrent.atomic.AtomicInteger reloads = new java.util.concurrent.atomic.AtomicInteger();
+
+    void reloaded(@jakarta.enterprise.event.Observes io.quarkus.tls.CertificateUpdatedEvent event) {
+      reloads.incrementAndGet();
+    }
   }
 
   /** The handshake is all this suite reads; trust is the holder's business. */

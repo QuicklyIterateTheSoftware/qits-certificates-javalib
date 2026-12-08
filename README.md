@@ -18,8 +18,11 @@ qits-integrations-golib.
    its `qits:system` bearer.
 
 That is all. `PublicCertificateHolder` is a `CertificateSource` bean, so it replaces
-qits-ingress-core's file source. When it takes a new certificate, qits-ingress-core reloads the TLS
-configuration `qits-wildcard`. The next handshake gets the new certificate.
+qits-ingress-core's file source. `WildcardKeyStore` replaces qits-ingress-core's `WildcardTls` as the
+TLS configuration `qits-wildcard`: a key manager that the TLS engine asks on every handshake. So the
+next handshake gets a new certificate, and the server's TLS options never change: no reload, and no
+connection dropped during a swap. A service that still registers its own `KeyStoreProvider` named
+`qits-wildcard` cannot add this library (two providers for one name).
 
 ### Events (optional)
 
@@ -39,7 +42,7 @@ Without it, the poll and the deadline still keep the certificate current.
 ### For a TLS listener of the service's own
 
 Set `qits.certificates.client.enabled=true`. Read the certificate with `holder.held()` and listen
-with `holder.onChange(...)`.
+with `holder.whenSwapped(...)`.
 
 ## What it does
 

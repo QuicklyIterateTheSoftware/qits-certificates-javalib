@@ -99,6 +99,31 @@ class NativeResolutionTest {
         resolve(build, SERVICE, Map.of("QITS_CERTIFICATES_CLIENT_ENABLED", "false")).enabled());
   }
 
+  /** The deployer's variables for `tls: wildcard`, as the environment carries them. */
+  private static final Map<String, String> HANDED_OVER =
+      Map.of("QITS_TLS_CERT_FILE", "/run/secrets/qits-tls.crt", "QITS_TLS_KEY_FILE", "/run/secrets/qits-tls.key");
+
+  private static SmallRyeConfig config(Build build, Map<String, String> file, Map<String, String> env) {
+    return new SmallRyeConfigBuilder()
+        .addDefaultInterceptors()
+        .withSources(new PropertiesConfigSource(file, build.name, build.ordinal))
+        .withSources(new EnvConfigSource(env, 300))
+        .build();
+  }
+
+  @ParameterizedTest
+  @EnumSource(Build.class)
+  void theKeyManagerServes443OnlyWhenTheDeployerHandedTheFilesOver(Build build) {
+    assertFalse(WildcardKeyStore.serves(config(build, Map.of(), Map.of())), "no files: no TLS");
+    assertTrue(WildcardKeyStore.serves(config(build, Map.of(), HANDED_OVER)));
+    java.util.Map<String, String> off = new java.util.HashMap<>(HANDED_OVER);
+    off.put("QITS_INGRESS_TLS_ENABLED", "false");
+    assertFalse(WildcardKeyStore.serves(config(build, Map.of(), off)), "the off switch as a setting");
+    assertFalse(
+        WildcardKeyStore.serves(config(build, Map.of("qits.ingress.tls.enabled", "false"), HANDED_OVER)),
+        "the off switch in the service's own file wins at either ordinal");
+  }
+
   @Test
   void theLibraryShipsNoConfigSourceThatCouldOutrankTheService() throws Exception {
     Path classes = Path.of("target/classes/META-INF");

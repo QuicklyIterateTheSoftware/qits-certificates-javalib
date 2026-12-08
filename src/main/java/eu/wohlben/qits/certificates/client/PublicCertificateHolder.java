@@ -25,9 +25,9 @@ import org.jboss.logging.Logger;
 /**
  * <b>The platform's public certificate, held in memory and kept current</b> (qits-3258). The
  * {@link CertificateSource} of qits-ingress-core: being an {@code @ApplicationScoped} bean of that
- * type, it replaces qits-ingress-core's default file source, and the listener on 443 serves what
- * this holds. A new certificate is swapped in without a restart: the holder tells qits-ingress-core,
- * which reloads its TLS configuration, and the next handshake gets it.
+ * type, it replaces qits-ingress-core's default file source. The listener on 443 serves what this
+ * holds through {@link WildcardKeyStore}, a key manager the TLS engine asks on every handshake: a
+ * new certificate is served from the next handshake on, with no restart and no reload.
  *
  * <p><b>Boot order</b>, so the listener binds at once:
  *
@@ -84,6 +84,8 @@ public class PublicCertificateHolder implements CertificateSource {
 
   private volatile boolean inUse;
 
+  private volatile boolean inMemory;
+
   // --- CertificateSource -------------------------------------------------------------------------
 
   /** The pair to serve now. Never throws: without any certificate it is the placeholder. */
@@ -94,11 +96,30 @@ public class PublicCertificateHolder implements CertificateSource {
     return new PemPair(held.chainPem(), held.keyPem());
   }
 
-  /** Registers {@code listener} for "a new pair is held", and starts the fetch loop. */
+  /**
+   * Starts the fetch loop, and registers {@code listener} for "a new pair is held" unless {@link
+   * WildcardKeyStore} serves the pair per handshake: then a reload would only swap the server's TLS
+   * options, which can drop a connection, so qits-ingress-core's reload listener is not kept. Use
+   * {@link #whenSwapped} for a listener of the service's own.
+   */
   @Override
   public void onChange(Runnable listener) {
     inUse = true;
+    if (!inMemory) {
+      keeper().listen(listener);
+    }
+    start();
+  }
+
+  /** Calls {@code listener} after each swap, always. */
+  public void whenSwapped(Runnable listener) {
     keeper().listen(listener);
+  }
+
+  /** {@link WildcardKeyStore} serves the held pair per handshake from now on; starts the loop. */
+  void serveInMemory() {
+    inMemory = true;
+    inUse = true;
     start();
   }
 
