@@ -17,6 +17,7 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Function;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.TrustManager;
 import org.eclipse.microprofile.config.Config;
@@ -33,10 +34,12 @@ import org.jboss.logging.Logger;
  *
  * <ol>
  *   <li>the deployer's files, {@code QITS_TLS_CERT_FILE} and {@code QITS_TLS_KEY_FILE} (swarm
- *       secrets, or the edge volume's {@code current});
+ *       secrets, or the edge volume's {@code current}). When either variable is set, both files
+ *       must be readable and a usable pair, or the service does not start: there is no fallback;
  *   <li>a fetch from qits-certificates (API A1 on 8443), retried from 1 s doubling to 30 s;
- *   <li>while neither gave a certificate: a self-signed placeholder, and the readiness check
- *       {@code public-certificate} DOWN.
+ *   <li>only when neither variable is set and the service turned the holder on itself ({@code
+ *       qits.certificates.client.enabled=true}): a self-signed placeholder until the first fetch,
+ *       and the readiness check {@code public-certificate} DOWN.
  * </ol>
  *
  * <p><b>Later fetches</b>: every {@code qits.certificates.client.poll} with {@code If-None-Match},
@@ -88,7 +91,10 @@ public class PublicCertificateHolder implements CertificateSource {
 
   // --- CertificateSource -------------------------------------------------------------------------
 
-  /** The pair to serve now. Never throws: without any certificate it is the placeholder. */
+  /**
+   * The pair to serve now. Throws {@link IllegalStateException} when the deployer's files are
+   * declared and not usable, so the TLS listener, and with it the start, fails.
+   */
   @Override
   public PemPair current() {
     inUse = true;
@@ -179,7 +185,14 @@ public class PublicCertificateHolder implements CertificateSource {
 
   // --- life cycle --------------------------------------------------------------------------------
 
+  /**
+   * Refuses the start when the deployer's files are declared and not usable, before anything
+   * serves. Then starts the fetch if {@code qits.certificates.client.enabled=true}.
+   */
   void startup(@Observes StartupEvent ignored) {
+    if (value(CERT_FILE).isPresent() || value(KEY_FILE).isPresent()) {
+      keeper();
+    }
     if (settings.enabled().orElse(false)) {
       inUse = true;
       start();
@@ -239,7 +252,22 @@ public class PublicCertificateHolder implements CertificateSource {
     Set<String> served = ServedNames.parse(value(ServedNames.ENV).orElse(null));
     String domain = value(DOMAIN).orElse(null);
     HeldCertificate initial =
-        fromFiles(served, domain).orElseGet(() -> Placeholder.create(served, Instant.now()));
+        fromFiles(this::value, access, served, domain, Instant.now())
+            .orElseGet(
+                () -> {
+                  if (!settings.enabled().orElse(false)) {
+                    throw new IllegalStateException(
+                        "neither "
+                            + CERT_FILE
+                            + " nor "
+                            + KEY_FILE
+                            + " is set, and qits.certificates.client.enabled is not true: there"
+                            + " is no certificate to serve");
+                  }
+                  LOG.infof(
+                      "no certificate files are named; serving a placeholder until the first fetch");
+                  return Placeholder.create(served, Instant.now());
+                });
     HttpClient client = client();
     Keeper.Fetcher fetcher =
         (ifNoneMatch, fresh) -> {
@@ -268,19 +296,41 @@ public class PublicCertificateHolder implements CertificateSource {
     }
   }
 
-  /** The deployer's pair, checked; empty (with a WARN) when it is missing or unusable. */
-  private Optional<HeldCertificate> fromFiles(Set<String> served, String domain) {
-    Optional<String> certFile = value(CERT_FILE);
-    Optional<String> keyFile = value(KEY_FILE);
-    if (certFile.isEmpty() || keyFile.isEmpty()) {
+  /**
+   * The deployer's pair, checked. Empty only when neither variable is set. Throws, naming the
+   * variable and the path, when one is set without the other, a file cannot be read, or the pair
+   * is not usable: declared configuration that does not work stops the service (no fallback).
+   */
+  static Optional<HeldCertificate> fromFiles(
+      Function<String, Optional<String>> value,
+      CertificatesAccess access,
+      Set<String> served,
+      String domain,
+      Instant now) {
+    Optional<String> certFile = value.apply(CERT_FILE);
+    Optional<String> keyFile = value.apply(KEY_FILE);
+    if (certFile.isEmpty() && keyFile.isEmpty()) {
       return Optional.empty();
     }
+    if (certFile.isEmpty() || keyFile.isEmpty()) {
+      String set = certFile.isPresent() ? CERT_FILE : KEY_FILE;
+      String unset = certFile.isPresent() ? KEY_FILE : CERT_FILE;
+      throw new IllegalStateException(
+          set
+              + " is set ("
+              + certFile.or(() -> keyFile).orElseThrow()
+              + "), but "
+              + unset
+              + " is not; the service does not start with half a certificate pair");
+    }
+    String chain = readDeclared(CERT_FILE, certFile.get());
+    String key = readDeclared(KEY_FILE, keyFile.get());
+    HeldCertificate held;
     try {
-      String serial = value(SERIAL).orElse(null);
-      HeldCertificate held =
+      held =
           HeldCertificate.check(
-              readCapped(Path.of(certFile.get())),
-              readCapped(Path.of(keyFile.get())),
+              chain,
+              key,
               null,
               false,
               HeldCertificate.Origin.FILES,
@@ -288,20 +338,53 @@ public class PublicCertificateHolder implements CertificateSource {
               access.platformAnchors(),
               domain,
               served,
-              Instant.now());
-      if (serial != null && !held.serial().equals(Pem.canonicalSerial(serial))) {
-        LOG.warnf("%s names %s, but the file holds %s; serving the file", SERIAL, serial, held.serial());
-      }
-      LOG.infof("public certificate %s (%s) taken from the deployer's files", held.serial(), held.kind());
-      return Optional.of(held);
+              now);
     } catch (HeldCertificate.Refused refused) {
-      LOG.warnf("the deployer's certificate is not served: %s; starting with a placeholder", refused.getMessage());
-    } catch (IOException | RuntimeException | StackOverflowError unreadable) {
-      LOG.warnf(
-          "the deployer's certificate files cannot be read (%s); starting with a placeholder",
-          unreadable.getClass().getSimpleName());
+      throw new IllegalStateException(
+          CERT_FILE
+              + " ("
+              + certFile.get()
+              + ") and "
+              + KEY_FILE
+              + " ("
+              + keyFile.get()
+              + ") are not a usable certificate pair: "
+              + refused.getMessage()
+              + "; the service does not start");
+    } catch (RuntimeException | StackOverflowError unusable) {
+      throw new IllegalStateException(
+          CERT_FILE
+              + " ("
+              + certFile.get()
+              + ") and "
+              + KEY_FILE
+              + " ("
+              + keyFile.get()
+              + ") are not a usable certificate pair ("
+              + unusable.getClass().getSimpleName()
+              + "); the service does not start");
     }
-    return Optional.empty();
+    String serial = value.apply(SERIAL).orElse(null);
+    if (serial != null && !held.serial().equals(Pem.canonicalSerial(serial))) {
+      LOG.warnf("%s names %s, but the file holds %s; serving the file", SERIAL, serial, held.serial());
+    }
+    LOG.infof("public certificate %s (%s) taken from the deployer's files", held.serial(), held.kind());
+    return Optional.of(held);
+  }
+
+  /** A declared file's content; the error names the variable and the path, never the content. */
+  private static String readDeclared(String variable, String path) {
+    try {
+      return readCapped(Path.of(path));
+    } catch (IOException | RuntimeException unreadable) {
+      throw new IllegalStateException(
+          variable
+              + " names "
+              + path
+              + ", which cannot be read ("
+              + unreadable.getClass().getSimpleName()
+              + "); the service does not start");
+    }
   }
 
   /** A deployer file, never more than {@link CertificatesApi#MAX_BODY} bytes of it. */
@@ -315,7 +398,7 @@ public class PublicCertificateHolder implements CertificateSource {
     }
   }
 
-  private Optional<String> value(String name) {
+  Optional<String> value(String name) {
     return config.getOptionalValue(name, String.class).map(String::strip).filter(v -> !v.isEmpty());
   }
 

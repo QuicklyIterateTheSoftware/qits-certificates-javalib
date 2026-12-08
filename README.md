@@ -50,8 +50,16 @@ with `holder.whenSwapped(...)`.
 
 1. It serves the deployer's files (`QITS_TLS_CERT_FILE`, `QITS_TLS_KEY_FILE`).
 2. It fetches from qits-certificates. It retries after 1 s, doubling up to 30 s.
-3. If neither gave a certificate, it serves a self-signed placeholder. The readiness check
-   `public-certificate` is DOWN until a real certificate arrives.
+
+**It refuses to start** when either variable is set and the pair does not work: the other variable
+is missing, a file cannot be read, or the files are not a valid certificate and key for the domain.
+The error names the variable and the path. There is no fallback, so a service needs no check of
+its own.
+
+**The placeholder.** Only a service that names no files and turns the holder on itself
+(`qits.certificates.client.enabled=true`) starts with a self-signed placeholder. The readiness
+check `public-certificate` is DOWN until the first fetch gives a real certificate. With no files and
+without that switch, there is nothing to serve, and the holder stays off.
 
 **Later**, it fetches again:
 

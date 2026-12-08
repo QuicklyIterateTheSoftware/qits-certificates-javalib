@@ -4,8 +4,8 @@ import io.quarkus.test.common.QuarkusTestResourceLifecycleManager;
 import java.util.Map;
 
 /**
- * A cold boot: the deployer named certificate files that cannot be read, and qits-certificates
- * holds nothing yet (503).
+ * A cold boot of a service that turned the holder on itself: no certificate files are named, and
+ * qits-certificates holds nothing yet (503). The one case that starts with the placeholder.
  */
 public class ColdBootResource implements QuarkusTestResourceLifecycleManager {
 
@@ -16,8 +16,7 @@ public class ColdBootResource implements QuarkusTestResourceLifecycleManager {
     try {
       certificates = new FakeCertificates();
       return Map.of(
-          "QITS_TLS_CERT_FILE", "/nonexistent/qits-tls.crt",
-          "QITS_TLS_KEY_FILE", "/nonexistent/qits-tls.key",
+          "qits.certificates.client.enabled", "true",
           "QITS_SERVED_HOSTS", "svc.qits.example.test",
           "QITS_DOMAIN", TestPki.DOMAIN,
           "qits.certificates.client.url", certificates.url());
