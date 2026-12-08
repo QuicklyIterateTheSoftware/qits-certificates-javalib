@@ -8,14 +8,29 @@ qits-integrations-golib.
 
 ## Use it
 
-1. Declare `tls: wildcard` in the service's `.config/qits/deployments.yml`. The deployer then
-   hands the service the certificate files and turns on qits-ingress-core's TLS listener.
-2. Add this dependency, and write `certificate_reload: memory` in place of
-   `certificate_reload: restart`. Only an explicit `memory` tells the deployer not to redeploy the
-   service for a new certificate; without the key it still redeploys every `tls: wildcard`
-   service once per serial (this needs the deployer change of qits-3258, part D).
-3. Give the service the oidc client `qits` (`idp:client`), as every service has. The fetch uses
-   its `qits:system` bearer.
+A service adds exactly these lines.
+
+`.config/qits/deployments.yml`:
+
+```yaml
+tls: wildcard              # the deployer hands over the certificate files and turns on 443
+certificate_reload: memory # the default; this library swaps the certificate, so no redeploy
+```
+
+`pom.xml` (the version is the newest release of this repository; qits-maintenance bumps it):
+
+```xml
+<dependency>
+    <groupId>eu.wohlben.qits</groupId>
+    <artifactId>qits-certificates-client</artifactId>
+    <version>${qits.certificates-client.version}</version>
+</dependency>
+```
+
+The service needs the oidc client `qits` (`idp:client`), as every service has: the fetch sends its
+`qits:system` bearer. It needs no check of its own on the certificate files: the library refuses to
+start when they do not work (see "What it does"). It sets no URL: where qits-certificates is reached
+is this library's concern, and its default follows the platform.
 
 That is all. `PublicCertificateHolder` is a `CertificateSource` bean, so it replaces
 qits-ingress-core's file source. `WildcardKeyStore` replaces qits-ingress-core's `WildcardTls` as the
@@ -139,6 +154,11 @@ From the deployer: `QITS_TLS_CERT_FILE`, `QITS_TLS_KEY_FILE`, `QITS_RESOURCE_CER
 ```
 ./mvnw verify
 ```
+
+Do not `./mvnw install` the working tree. As in the other platform libraries, `pom.xml` carries the
+last released version, and the release stamps the next one. A local install would put an unreleased
+jar into `~/.m2` under a released version, and every build on that machine would use it in place of
+the registry's jar. To try a change in a service, release it.
 
 The suite needs no docker and no network. It makes its own CAs, runs a fake qits-certificates and
 checks the pact against pact-jvm's mock server.
