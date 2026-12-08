@@ -7,8 +7,8 @@ import javax.net.ssl.X509TrustManager;
 
 /**
  * What the holder needs to reach qits-certificates and to judge an answer. The default bean,
- * {@link PlatformAccess}, takes everything from qits-trust-core and the JDK. A test replaces it
- * with its own {@code @ApplicationScoped} bean.
+ * {@link PlatformAccess}, takes everything from qits-trust-core and the JDK. A test selects
+ * {@link FixedCertificatesAccess} through a test profile, which keeps the swap to that profile.
  */
 public interface CertificatesAccess {
 

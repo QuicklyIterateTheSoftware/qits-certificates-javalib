@@ -44,6 +44,30 @@ Without it, the poll and the deadline still keep the certificate current.
 Set `qits.certificates.client.enabled=true`. Read the certificate with `holder.held()` and listen
 with `holder.whenSwapped(...)`.
 
+### In a service's tests
+
+The fetch needs the `qits` oidc client and the platform anchors, which a test does not have. Use
+the fixture `FixedCertificatesAccess` for the tests that need a certificate. It is off until a test
+profile selects it, so every other `@QuarkusTest` keeps the default:
+
+```java
+public class CertificatesProfile implements QuarkusTestProfile {
+  public CertificatesProfile() {
+    // bearer, trust for qits-certificates' server, public roots, platform anchors
+    FixedCertificatesAccess.use("test-bearer", TestCa.trust(), Set.of(TestCa.ANCHOR), Set.of());
+  }
+  public Set<Class<?>> getEnabledAlternatives() { return Set.of(FixedCertificatesAccess.class); }
+  public Map<String, String> getConfigOverrides() { return Map.of(/* the deployer's variables */); }
+}
+
+@QuarkusTest
+@TestProfile(CertificatesProfile.class)
+class MemoryCertificateTest { ... }
+```
+
+Do not write an `@ApplicationScoped` `CertificatesAccess` of your own in test sources: it replaces
+the default in every `@QuarkusTest` of the module.
+
 ## What it does
 
 **At start**, in this order:
