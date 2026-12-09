@@ -36,7 +36,9 @@ import org.jboss.logging.Logger;
  *   <li>the deployer's files, {@code QITS_TLS_CERT_FILE} and {@code QITS_TLS_KEY_FILE} (swarm
  *       secrets, or the edge volume's {@code current}). When either variable is set, both files
  *       must be readable and a usable pair, or the service does not start: there is no fallback;
- *   <li>a fetch from qits-certificates (API A1 on 8443), retried from 1 s doubling to 30 s;
+ *   <li>a fetch from qits-certificates (API A1 on 8443), retried from 1 s doubling to 30 s. It
+ *       starts at {@link StartupEvent}, never earlier: the TLS listener asks for the certificate
+ *       before the oidc client can mint a bearer, and a fetch then would only fail;
  *   <li>only when neither variable is set and the service turned the holder on itself ({@code
  *       qits.certificates.client.enabled=true}): a self-signed placeholder until the first fetch,
  *       and the readiness check {@code public-certificate} DOWN.
@@ -88,6 +90,11 @@ public class PublicCertificateHolder implements CertificateSource {
   private volatile boolean inUse;
 
   private volatile boolean inMemory;
+
+  /** Set at {@link StartupEvent}; until then a {@link #start} only notes that the loop is wanted. */
+  private boolean started;
+
+  private boolean wanted;
 
   // --- CertificateSource -------------------------------------------------------------------------
 
@@ -144,6 +151,15 @@ public class PublicCertificateHolder implements CertificateSource {
     return !inUse || keeper().held().usable(Instant.now());
   }
 
+  /**
+   * Whether the held certificate ends within 7 days, or has ended, and the last fetch failed. False
+   * while nothing uses the holder.
+   */
+  public boolean renewalAtRisk() {
+    Keeper current = keeper;
+    return inUse && current != null && current.renewalAtRisk(Instant.now());
+  }
+
   /** Whether a listener serves what this holds, or the fetch was switched on. */
   public boolean inUse() {
     return inUse;
@@ -187,7 +203,8 @@ public class PublicCertificateHolder implements CertificateSource {
 
   /**
    * Refuses the start when the deployer's files are declared and not usable, before anything
-   * serves. Then starts the fetch if {@code qits.certificates.client.enabled=true}.
+   * serves. Then starts the fetch if a TLS listener asked for it already, or {@code
+   * qits.certificates.client.enabled=true}.
    */
   void startup(@Observes StartupEvent ignored) {
     if (value(CERT_FILE).isPresent() || value(KEY_FILE).isPresent()) {
@@ -195,7 +212,13 @@ public class PublicCertificateHolder implements CertificateSource {
     }
     if (settings.enabled().orElse(false)) {
       inUse = true;
-      start();
+      wanted = true;
+    }
+    synchronized (this) {
+      started = true;
+      if (wanted) {
+        start();
+      }
     }
   }
 
@@ -206,8 +229,12 @@ public class PublicCertificateHolder implements CertificateSource {
     }
   }
 
-  private void start() {
+  private synchronized void start() {
     if (settings.enabled().map(on -> !on).orElse(false)) {
+      return;
+    }
+    if (!started) {
+      wanted = true;
       return;
     }
     Keeper current = keeper();

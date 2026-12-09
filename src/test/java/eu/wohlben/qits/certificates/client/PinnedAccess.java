@@ -1,7 +1,10 @@
 package eu.wohlben.qits.certificates.client;
 
 import eu.wohlben.qits.trust.BearerSource;
+import io.quarkus.runtime.StartupEvent;
+import jakarta.annotation.Priority;
 import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.enterprise.event.Observes;
 import java.security.cert.TrustAnchor;
 import java.util.Set;
 import javax.net.ssl.X509TrustManager;
@@ -15,8 +18,21 @@ public class PinnedAccess implements CertificatesAccess {
 
   private final CertificatesAccess pinned = TestPki.access();
 
+  /** Set by the first observer of the start, before the holder's own. */
+  static volatile boolean started;
+
+  /** Whether a bearer was asked for before the application had started (qits-3258). */
+  static volatile boolean askedBeforeStart;
+
+  static void started(@Observes @Priority(1) StartupEvent ignored) {
+    started = true;
+  }
+
   @Override
   public BearerSource.Lookup bearer(boolean fresh) {
+    if (!started) {
+      askedBeforeStart = true;
+    }
     return pinned.bearer(fresh);
   }
 

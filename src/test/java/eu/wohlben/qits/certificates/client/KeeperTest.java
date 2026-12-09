@@ -391,6 +391,77 @@ class KeeperTest {
     assertTrue(thrown.get() >= 3, "the loop ran after the second throw: " + thrown.get());
   }
 
+  // --- a fetch that keeps failing stays visible (qits-3258) ---------------------------------------
+
+  @Test
+  void aFetchThatKeepsFailingIsSaidAgainEveryTenMinutes() throws Exception {
+    Keeper keeper = keeper(file(publicLeaf(0xA0, Duration.ofDays(60))));
+    api.status = -1;
+    assertEquals(Outcome.FAILED, keeper.pass(false));
+    assertEquals(1, keeper.failuresSaid(), "the first failure is said");
+    assertEquals(org.jboss.logging.Logger.Level.WARN, keeper.lastSaidLevel());
+
+    clock.set(clock.get().plus(Duration.ofMinutes(9)));
+    assertEquals(Outcome.FAILED, keeper.pass(false));
+    assertEquals(1, keeper.failuresSaid(), "not again within ten minutes");
+
+    clock.set(clock.get().plus(Duration.ofMinutes(1)));
+    assertEquals(Outcome.FAILED, keeper.pass(false));
+    assertEquals(2, keeper.failuresSaid(), "again after ten minutes");
+    assertEquals(org.jboss.logging.Logger.Level.WARN, keeper.lastSaidLevel());
+    assertFalse(keeper.renewalAtRisk(clock.get()), "60 days left: no risk yet");
+  }
+
+  @Test
+  void aFetchThatFailsWithinSevenDaysOfTheEndIsAnErrorAndARisk() throws Exception {
+    Keeper keeper = keeper(file(publicLeaf(0xA1, Duration.ofDays(10))));
+    api.status = 503;
+    assertEquals(Outcome.FAILED, keeper.pass(false));
+    assertFalse(keeper.renewalAtRisk(clock.get()));
+
+    clock.set(clock.get().plus(Duration.ofDays(4)));
+    assertEquals(Outcome.FAILED, keeper.pass(false));
+    assertEquals(2, keeper.failuresSaid());
+    assertEquals(org.jboss.logging.Logger.Level.ERROR, keeper.lastSaidLevel(), "6 days left");
+    assertTrue(keeper.renewalAtRisk(clock.get()));
+
+    api.status = 0;
+    api.serve(publicLeaf(0xA2, Duration.ofDays(60)), false);
+    assertEquals(Outcome.TAKEN, keeper.pass(false));
+    assertFalse(keeper.renewalAtRisk(clock.get()), "renewed");
+  }
+
+  @Test
+  void aDueCertificateIsNoRiskWhileTheFetchWorks() throws Exception {
+    Keeper keeper = keeper(file(publicLeaf(0xA3, Duration.ofDays(5))));
+    api.serve(publicLeaf(0xA3, Duration.ofDays(5)), false);
+    assertEquals(Outcome.SAME, keeper.pass(false));
+    assertFalse(keeper.renewalAtRisk(clock.get()), "qits-certificates answers; it renews in time");
+  }
+
+  @Test
+  void theLoopLivesOnWhileNoBearerCanBeMinted() throws Exception {
+    // What the MCP service did live: no oidc client, so every fetch failed before the request.
+    AtomicInteger asked = new AtomicInteger();
+    Keeper.Fetcher noBearer =
+        (tags, fresh) -> {
+          asked.incrementAndGet();
+          throw new java.io.IOException("no bearer: no oidc client named 'qits' is configured");
+        };
+    keeper =
+        new Keeper(
+            file(publicLeaf(0xA4, Duration.ofDays(60))), noBearer, access, clock::get, SERVED, DOMAIN,
+            Duration.ofMinutes(10));
+    keeper.start("keeper-test");
+    long deadline = System.currentTimeMillis() + 10_000;
+    while (asked.get() < 3 && System.currentTimeMillis() < deadline) {
+      Thread.sleep(50);
+    }
+    assertTrue(asked.get() >= 3, "the loop retried after each failure: " + asked.get());
+    assertTrue(keeper.running());
+    assertEquals(Outcome.FAILED, keeper.last());
+  }
+
   @Test
   void anOversizedEventPayloadIsRefused() throws Exception {
     Keeper keeper = running(file(publicLeaf(0x90, Duration.ofDays(60))));

@@ -114,6 +114,10 @@ class InMemoryReloadTest {
     await(() -> !api.ifNoneMatch.isEmpty(), "the holder asked qits-certificates");
     assertEquals("Bearer held-token", api.authorizations.getFirst());
     assertEquals("\"" + DeployerResource.deployed.serial() + "\"", api.ifNoneMatch.getFirst());
+    // The TLS listener asks the holder before the start; the fetch waits for the start, when the
+    // oidc client can mint a bearer, so a healthy start says no failure (qits-3258).
+    assertTrue(PinnedAccess.started);
+    assertFalse(PinnedAccess.askedBeforeStart, "a bearer was asked for before the start");
   }
 
   @Test
@@ -133,6 +137,18 @@ class InMemoryReloadTest {
               .orElseThrow();
       assertEquals("UP", check.getString("status"));
       assertEquals("PUBLIC", check.getJsonObject("data").getString("kind"));
+      HttpResponse<String> well =
+          client.send(
+              HttpRequest.newBuilder(URI.create(plain.toString() + "q/health/well")).build(),
+              HttpResponse.BodyHandlers.ofString());
+      assertEquals(200, well.statusCode(), well.body());
+      JsonObject renewal =
+          new JsonObject(well.body()).getJsonArray("checks").stream()
+              .map(JsonObject.class::cast)
+              .filter(c -> PublicCertificateRenewalCheck.NAME.equals(c.getString("name")))
+              .findFirst()
+              .orElseThrow();
+      assertEquals("UP", renewal.getString("status"));
     }
   }
 

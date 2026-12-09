@@ -88,7 +88,9 @@ the default in every `@QuarkusTest` of the module.
 **At start**, in this order:
 
 1. It serves the deployer's files (`QITS_TLS_CERT_FILE`, `QITS_TLS_KEY_FILE`).
-2. It fetches from qits-certificates. It retries after 1 s, doubling up to 30 s.
+2. Once the application has started, it fetches from qits-certificates. It retries after 1 s,
+   doubling up to 30 s. Not before the start: the TLS listener asks for the certificate before the
+   oidc client can mint a bearer, and a fetch then fails for nothing.
 
 **It refuses to start** when either variable is set and the pair does not work: the other variable
 is missing, a file cannot be read, or the files are not a valid certificate and key for the domain.
@@ -129,6 +131,13 @@ Then these rules decide:
 **Acknowledgement.** Right after a swap it asks once more with the new serial. qits-certificates
 counts that 304 as taken and stops warning the service (`CertificateExpiring`) about the old one.
 While it ignores a newer certificate it sends both serials, which acknowledges nothing.
+
+**When the fetch fails**, it keeps the held certificate and keeps trying every 30 s. It logs the
+first failure at WARN, then again every 10 minutes while it fails, and once at the change when the
+held certificate comes within 7 days of its end. From then on it logs at ERROR, and the wellness
+check `public-certificate-renewal` (`/q/health/well`) is DOWN. It is not a readiness check: the
+held certificate still works, and a restart would not renew it. The first fetch that works logs
+"the public certificate can be fetched again" and the check is UP again.
 
 **The fetch** goes only to an `https` URL. The server must chain to the platform anchors; no public
 CA is trusted for it. The service's own bearer goes with it. After a 401 it gets a new bearer once.

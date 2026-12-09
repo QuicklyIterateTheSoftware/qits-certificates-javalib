@@ -31,6 +31,9 @@ final class Keeper {
 
   static final Duration MAX_BACKOFF = Duration.ofSeconds(30);
 
+  /** How often a fetch that keeps failing is logged again above DEBUG. */
+  static final Duration SAY_AGAIN = Duration.ofMinutes(10);
+
   /** The wait once the held certificate is due and polling is off. */
   static final Duration AFTER_DEADLINE = Duration.ofHours(1);
 
@@ -81,6 +84,15 @@ final class Keeper {
   private volatile String refusedSerial;
 
   private volatile boolean failing;
+
+  /** When the current run of failures began, and when it was last logged above DEBUG. */
+  private volatile Instant failingSince;
+
+  private volatile Instant lastSaid;
+
+  private volatile Logger.Level lastSaidLevel;
+
+  private volatile int failuresSaid;
 
   private volatile Outcome last;
 
@@ -209,7 +221,11 @@ final class Keeper {
       LOG.errorf(
           "a pass for the public certificate failed with %s; the loop goes on and keeps %s",
           unexpected.getClass().getName(), held.serial());
-      failing = true;
+      if (!failing) {
+        failing = true;
+        failingSince = clock.get();
+        lastSaid = failingSince;
+      }
       return last = Outcome.FAILED;
     }
   }
@@ -364,23 +380,77 @@ final class Keeper {
     return Outcome.REFUSED;
   }
 
+  /**
+   * A fetch failed. The first failure is logged at WARN, and again every {@link #SAY_AGAIN} while
+   * the fetches keep failing. Once the held certificate is within 7 days of its end the level is
+   * ERROR, logged at once on that change. Every other failure is DEBUG.
+   */
   private void failed(String why) {
+    Instant now = clock.get();
+    HeldCertificate current = held;
+    Logger.Level level = current.due(now) ? Logger.Level.ERROR : Logger.Level.WARN;
     if (!failing) {
       failing = true;
-      LOG.warnf(
-          "the public certificate could not be fetched: %s. Keeping %s (%s). Said once until a"
-              + " fetch succeeds.",
-          why, held.serial(), held.kind());
+      failingSince = now;
+      say(
+          level,
+          now,
+          "the public certificate could not be fetched: %s. Keeping %s (%s, until %s). Said again"
+              + " every 10 minutes while it fails.",
+          why,
+          current.serial(),
+          current.kind(),
+          current.notAfter());
+    } else if (lastSaid == null
+        || !now.isBefore(lastSaid.plus(SAY_AGAIN))
+        || (level == Logger.Level.ERROR && lastSaidLevel != Logger.Level.ERROR)) {
+      say(
+          level,
+          now,
+          "the public certificate still cannot be fetched (failing since %s): %s. Keeping %s (%s,"
+              + " until %s).",
+          failingSince,
+          why,
+          current.serial(),
+          current.kind(),
+          current.notAfter());
     } else {
       LOG.debugf("the public certificate could not be fetched: %s", why);
     }
   }
 
+  private void say(Logger.Level level, Instant now, String format, Object... parameters) {
+    LOG.logf(level, format, parameters);
+    lastSaid = now;
+    lastSaidLevel = level;
+    failuresSaid++;
+  }
+
   private void recovered() {
     if (failing) {
       failing = false;
+      failingSince = null;
+      lastSaid = null;
       LOG.info("the public certificate can be fetched again");
     }
+  }
+
+  /**
+   * Whether the held certificate ends within 7 days, or has ended, and the last fetch failed: then
+   * nothing renews it in time unless qits-certificates is reached again.
+   */
+  boolean renewalAtRisk(Instant now) {
+    return failing && held.due(now);
+  }
+
+  /** How many failures were logged above DEBUG since the start; for a test. */
+  int failuresSaid() {
+    return failuresSaid;
+  }
+
+  /** The level the last failure above DEBUG was logged at; for a test. */
+  Logger.Level lastSaidLevel() {
+    return lastSaidLevel;
   }
 
   // --- events ------------------------------------------------------------------------------------
