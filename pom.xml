@@ -34,8 +34,8 @@
 
         <!-- The platform's Quarkus glue, each module at its own newest release (a module is
              published only when it changed). Exact pins; qits-maintenance bumps them. -->
-        <qits.ingress-core.version>2026.1209.132600</qits.ingress-core.version>
-        <qits.trust-core.version>2026.1209.154927</qits.trust-core.version>
+        <qits.ingress-core.version>2026.1209.170101</qits.ingress-core.version>
+        <qits.trust-core.version>2026.1209.170101</qits.trust-core.version>
 
         <!-- The consumer pact (test scope): qits-pact-consumer brings pact-jvm 4.6.21, and the
              provider's recorded answers come from qits-certificates-service's golden masters. -->
