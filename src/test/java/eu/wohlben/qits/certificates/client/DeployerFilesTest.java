@@ -118,6 +118,11 @@ class DeployerFilesTest {
   }
 
   private static PublicCertificateHolder holder(Map<String, String> env, Optional<Boolean> enabled) {
+    return holder(env, enabled, false);
+  }
+
+  private static PublicCertificateHolder holder(
+      Map<String, String> env, Optional<Boolean> enabled, boolean anyPair) {
     PublicCertificateHolder holder = new PublicCertificateHolder();
     holder.config =
         new SmallRyeConfigBuilder()
@@ -142,7 +147,112 @@ class DeployerFilesTest {
           public Duration timeout() {
             return Duration.ofSeconds(1);
           }
+
+          public boolean anyDeployerPair() {
+            return anyPair;
+          }
         };
     return holder;
+  }
+
+  // --- any-deployer-pair (qits-3258): a service every other start depends on --------------------
+
+  private static Optional<HeldCertificate> loadAny(Map<String, String> env) {
+    return PublicCertificateHolder.fromFiles(
+        name -> Optional.ofNullable(env.get(name)),
+        TestPki.access(),
+        Set.of("svc.qits." + TestPki.DOMAIN),
+        TestPki.DOMAIN,
+        Instant.now(),
+        true);
+  }
+
+  private Map<String, String> files(Issued issued) throws Exception {
+    return Map.of(
+        CERT, write("any.crt", issued.chainPem()).toString(),
+        KEY, write("any.key", issued.keyPem()).toString());
+  }
+
+  @Test
+  void anExpiredPairStopsTheStartByDefault_andIsServedUntrustedWithTheSwitch() throws Exception {
+    Instant now = Instant.now();
+    Issued expired =
+        TestPki.PUBLIC_INTERMEDIATE.leaf(
+            0x3101, now.minus(Duration.ofDays(90)), now.minus(Duration.ofDays(1)), TestPki.NAMES);
+    Map<String, String> env = files(expired);
+    refused(env);
+    HeldCertificate held = loadAny(env).orElseThrow();
+    assertEquals(expired.serial(), held.serial());
+    assertEquals(CertificateKind.UNTRUSTED, held.kind());
+  }
+
+  @Test
+  void aSelfSignedPlaceholderForOtherNamesIsServedUntrustedWithTheSwitch() throws Exception {
+    Issued placeholder =
+        TestPki.STRANGER.leaf(0x3102, Duration.ofDays(30), java.util.List.of("localhost"));
+    HeldCertificate held = loadAny(files(placeholder)).orElseThrow();
+    assertEquals(CertificateKind.UNTRUSTED, held.kind());
+  }
+
+  @Test
+  void aTemporaryPairIsServedWhileTheAnchorsAreUnknown() throws Exception {
+    // FixedAccess knows the platform CA; with no anchors at all, as before idp could fetch them, the
+    // temporary pair is untrusted and still served.
+    Issued temporary = TestPki.PLATFORM_CA.leaf(0x3103, Duration.ofDays(30));
+    Map<String, String> env = files(temporary);
+    TestPki.FixedAccess noAnchors = (TestPki.FixedAccess) TestPki.access();
+    noAnchors.anchors = Set.of();
+    HeldCertificate held =
+        PublicCertificateHolder.fromFiles(
+                name -> Optional.ofNullable(env.get(name)),
+                noAnchors,
+                Set.of(),
+                TestPki.DOMAIN,
+                Instant.now(),
+                true)
+            .orElseThrow();
+    assertEquals(CertificateKind.UNTRUSTED, held.kind());
+  }
+
+  @Test
+  void aKeyThatIsNotTheCertificatesStillStopsTheStartWithTheSwitch() throws Exception {
+    Issued one = TestPki.PUBLIC_INTERMEDIATE.leaf(0x3104, Duration.ofDays(30));
+    Issued other = TestPki.PUBLIC_INTERMEDIATE.leaf(0x3105, Duration.ofDays(30));
+    Map<String, String> env =
+        Map.of(
+            CERT, write("one.crt", one.chainPem()).toString(),
+            KEY, write("other.key", other.keyPem()).toString());
+    assertThrows(IllegalStateException.class, () -> loadAny(env));
+  }
+
+  @Test
+  void withTheSwitchTheReadinessCheckIsUpWhateverIsHeld_andWellnessSaysTheTruth() throws Exception {
+    Instant now = Instant.now();
+    Issued expired =
+        TestPki.PUBLIC_INTERMEDIATE.leaf(
+            0x3106, now.minus(Duration.ofDays(90)), now.minus(Duration.ofDays(1)), TestPki.NAMES);
+    Map<String, String> env = files(expired);
+    PublicCertificateHolder holder = holder(env, Optional.of(false), true);
+    holder.startup(null);
+    holder.serveInMemory();
+    assertEquals(CertificateKind.UNTRUSTED, holder.held().kind());
+    PublicCertificateCheck readiness = new PublicCertificateCheck();
+    readiness.holder = holder;
+    assertEquals(
+        org.eclipse.microprofile.health.HealthCheckResponse.Status.UP, readiness.call().getStatus());
+    PublicCertificateHeldCheck wellness = new PublicCertificateHeldCheck();
+    wellness.holder = holder;
+    assertEquals(
+        org.eclipse.microprofile.health.HealthCheckResponse.Status.DOWN, wellness.call().getStatus());
+
+    PublicCertificateHolder strict = holder(files(TestPki.selfSigned(0x3107)), Optional.of(false));
+    strict.startup(null);
+    strict.serveInMemory();
+    PublicCertificateCheck strictReadiness = new PublicCertificateCheck();
+    strictReadiness.holder = strict;
+    assertEquals(
+        org.eclipse.microprofile.health.HealthCheckResponse.Status.DOWN,
+        strictReadiness.call().getStatus(),
+        "the default is unchanged");
   }
 }

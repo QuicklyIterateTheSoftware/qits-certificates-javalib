@@ -160,6 +160,14 @@ public class PublicCertificateHolder implements CertificateSource {
     return inUse && current != null && current.renewalAtRisk(Instant.now());
   }
 
+  /**
+   * Whether {@code qits.certificates.client.any-deployer-pair} is set: the deployer's pair is
+   * served whatever it is, and the readiness check does not judge the certificate.
+   */
+  public boolean anyDeployerPair() {
+    return settings.anyDeployerPair();
+  }
+
   /** Whether a listener serves what this holds, or the fetch was switched on. */
   public boolean inUse() {
     return inUse;
@@ -279,7 +287,7 @@ public class PublicCertificateHolder implements CertificateSource {
     Set<String> served = ServedNames.parse(value(ServedNames.ENV).orElse(null));
     String domain = value(DOMAIN).orElse(null);
     HeldCertificate initial =
-        fromFiles(this::value, access, served, domain, Instant.now())
+        fromFiles(this::value, access, served, domain, Instant.now(), anyDeployerPair())
             .orElseGet(
                 () -> {
                   if (!settings.enabled().orElse(false)) {
@@ -323,17 +331,32 @@ public class PublicCertificateHolder implements CertificateSource {
     }
   }
 
-  /**
-   * The deployer's pair, checked. Empty only when neither variable is set. Throws, naming the
-   * variable and the path, when one is set without the other, a file cannot be read, or the pair
-   * is not usable: declared configuration that does not work stops the service (no fallback).
-   */
+  /** {@link #fromFiles(Function, CertificatesAccess, Set, String, Instant, boolean)}, strict. */
   static Optional<HeldCertificate> fromFiles(
       Function<String, Optional<String>> value,
       CertificatesAccess access,
       Set<String> served,
       String domain,
       Instant now) {
+    return fromFiles(value, access, served, domain, now, false);
+  }
+
+  /**
+   * The deployer's pair, checked. Empty only when neither variable is set. Throws, naming the
+   * variable and the path, when one is set without the other, a file cannot be read, or the pair
+   * is not usable: declared configuration that does not work stops the service (no fallback).
+   *
+   * <p>With {@code anyPair} ({@code qits.certificates.client.any-deployer-pair}), a pair whose key
+   * belongs to its certificate is served whatever else it is (expired, not valid yet, other names,
+   * untrusted), as {@code UNTRUSTED} and with a WARN. The first certificate fetched replaces it.
+   */
+  static Optional<HeldCertificate> fromFiles(
+      Function<String, Optional<String>> value,
+      CertificatesAccess access,
+      Set<String> served,
+      String domain,
+      Instant now,
+      boolean anyPair) {
     Optional<String> certFile = value.apply(CERT_FILE);
     Optional<String> keyFile = value.apply(KEY_FILE);
     if (certFile.isEmpty() && keyFile.isEmpty()) {
@@ -367,6 +390,18 @@ public class PublicCertificateHolder implements CertificateSource {
               served,
               now);
     } catch (HeldCertificate.Refused refused) {
+      if (anyPair) {
+        try {
+          HeldCertificate any = HeldCertificate.anyPair(chain, key);
+          LOG.warnf(
+              "the deployer's certificate %s is served although %s (any-deployer-pair); the first"
+                  + " certificate fetched from qits-certificates replaces it",
+              any.serial(), refused.getMessage());
+          return Optional.of(any);
+        } catch (HeldCertificate.Refused unusable) {
+          refused = unusable;
+        }
+      }
       throw new IllegalStateException(
           CERT_FILE
               + " ("

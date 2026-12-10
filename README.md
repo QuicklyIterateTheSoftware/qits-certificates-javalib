@@ -97,6 +97,13 @@ is missing, a file cannot be read, or the files are not a valid certificate and 
 The error names the variable and the path. There is no fallback, so a service needs no check of
 its own.
 
+**A service every other start depends on** (qits-idp) sets
+`qits.certificates.client.any-deployer-pair=true`. Then the deployer's pair is served whenever its
+key belongs to its certificate, even expired, for other names or untrusted (the edges' placeholder,
+a temporary certificate before the anchors are known). It is held as `UNTRUSTED`, a WARN says why,
+and the first certificate fetched replaces it. The readiness check `public-certificate` stays UP;
+the wellness check `public-certificate-held` (`/q/health/well`) says what is held.
+
 **The placeholder.** Only a service that names no files and turns the holder on itself
 (`qits.certificates.client.enabled=true`) starts with a self-signed placeholder. The readiness
 check `public-certificate` is DOWN until the first fetch gives a real certificate. With no files and
@@ -154,6 +161,7 @@ mapping defaults.
 | `qits.certificates.client.url` | `https://${QITS_ENVIRONMENT:dev}-qits-certificates:8443/certificates/api/public-certificate` | API A1. Must be `https`. |
 | `qits.certificates.client.poll` | `10m` | Time between fetches. `0` turns the poll off. |
 | `qits.certificates.client.timeout` | `10s` | One request's timeout. |
+| `qits.certificates.client.any-deployer-pair` | `false` | `true`: serve any pair whose key is its certificate's, and keep readiness UP (see above). |
 
 From the deployer: `QITS_TLS_CERT_FILE`, `QITS_TLS_KEY_FILE`, `QITS_RESOURCE_CERTIFICATE_SERIAL`,
 `QITS_SERVED_HOSTS`, `QITS_DOMAIN`.

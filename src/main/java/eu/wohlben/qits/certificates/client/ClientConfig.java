@@ -34,4 +34,14 @@ public interface ClientConfig {
   /** One request's timeout. */
   @WithDefault("10s")
   Duration timeout();
+
+  /**
+   * {@code true} for a service every other start depends on (qits-idp): the deployer's pair is
+   * served whenever its key belongs to its certificate, even expired, for other names or
+   * untrusted, and the readiness check {@code public-certificate} stays UP. The wellness check
+   * {@code public-certificate-held} and a WARN at start say what is held. Default {@code false}:
+   * such a pair stops the start, and readiness is DOWN while the held certificate is not usable.
+   */
+  @WithDefault("false")
+  boolean anyDeployerPair();
 }

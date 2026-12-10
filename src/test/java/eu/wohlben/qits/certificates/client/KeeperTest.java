@@ -391,6 +391,30 @@ class KeeperTest {
     assertTrue(thrown.get() >= 3, "the loop ran after the second throw: " + thrown.get());
   }
 
+  @Test
+  void anExpiredOrUntrustedFileFromTheDeployerIsReplacedByTheFirstGoodAnswer() throws Exception {
+    // qits-idp starts with any pair the deployer hands it (any-deployer-pair); the first checked
+    // answer replaces it, a temporary one too.
+    Instant now = clock.get();
+    Issued expired = PUBLIC_INTERMEDIATE.leaf(0xB0, now.minus(Duration.ofDays(90)), now.minus(Duration.ofDays(1)), List.copyOf(WIDER));
+    HeldCertificate held =
+        new HeldCertificate(
+            CertificateKind.UNTRUSTED,
+            Pem.serial(expired.leaf()),
+            expired.chain(),
+            expired.keys().getPrivate(),
+            Pem.dnsNames(expired.leaf()),
+            expired.leaf().getNotBefore().toInstant(),
+            expired.leaf().getNotAfter().toInstant());
+    Keeper keeper = keeper(held);
+    api.serve(PLATFORM_CA.leaf(0xB1, Duration.ofDays(30)), true);
+    assertEquals(Outcome.TAKEN, keeper.pass(false));
+    assertEquals(CertificateKind.TEMPORARY, keeper.held().kind());
+    api.serve(publicLeaf(0xB2, Duration.ofDays(60)), false);
+    assertEquals(Outcome.TAKEN, keeper.pass(false));
+    assertEquals(CertificateKind.PUBLIC, keeper.held().kind());
+  }
+
   // --- a fetch that keeps failing stays visible (qits-3258) ---------------------------------------
 
   @Test

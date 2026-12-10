@@ -166,6 +166,33 @@ public record HeldCertificate(
     return new HeldCertificate(kind, own, chain, key, names, notBefore, notAfter);
   }
 
+  /**
+   * The deployer's pair with no check but that it reads and its key belongs to the leaf: served as
+   * {@code UNTRUSTED} (any-deployer-pair).
+   */
+  static HeldCertificate anyPair(String chainPem, String keyPem) throws Refused {
+    List<X509Certificate> chain;
+    PrivateKey key;
+    try {
+      chain = Pem.chain(chainPem);
+      key = Pem.key(keyPem);
+    } catch (IllegalArgumentException unreadable) {
+      throw new Refused(unreadable.getMessage());
+    }
+    X509Certificate leaf = chain.getFirst();
+    if (!Pem.matches(key, leaf)) {
+      throw new Refused("the key does not belong to the certificate");
+    }
+    return new HeldCertificate(
+        CertificateKind.UNTRUSTED,
+        Pem.serial(leaf),
+        chain,
+        key,
+        Pem.dnsNames(leaf),
+        leaf.getNotBefore().toInstant(),
+        leaf.getNotAfter().toInstant());
+  }
+
   /** Whether {@code chain} validates to one of {@code roots} at {@code now} (PKIX, no revocation). */
   static boolean validates(List<X509Certificate> chain, Set<TrustAnchor> roots, Instant now) {
     if (roots == null || roots.isEmpty()) {
