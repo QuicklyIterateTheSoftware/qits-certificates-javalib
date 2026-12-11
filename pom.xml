@@ -40,7 +40,7 @@
         <!-- The consumer pact (test scope): qits-pact-consumer brings pact-jvm 4.6.21, and the
              provider's recorded answers come from qits-certificates-service's golden masters. -->
         <qits.pact-consumer.version>2026.1205.2328</qits.pact-consumer.version>
-        <qits.certificates-golden-masters.version>2026.1210.35900</qits.certificates-golden-masters.version>
+        <qits.certificates-golden-masters.version>2026.1211.95247</qits.certificates-golden-masters.version>
 
         <!-- Where the platform publishes. CI overrides it (-Dqits.maven.repository.url). -->
         <qits.maven.repository.url>https://registry.qits.wohlben.eu/artifacts/maven/maven</qits.maven.repository.url>
