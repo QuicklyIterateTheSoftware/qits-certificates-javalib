@@ -146,8 +146,9 @@ check `public-certificate-renewal` (`/q/health/well`) is DOWN. It is not a readi
 held certificate still works, and a restart would not renew it. The first fetch that works logs
 "the public certificate can be fetched again" and the check is UP again.
 
-**The fetch** goes only to an `https` URL. The server must chain to the platform anchors; no public
-CA is trusted for it. The service's own bearer goes with it. After a 401 it gets a new bearer once.
+**The fetch** goes only to an `https` URL, by default qits-certificates' host name on its one TLS
+port (qits-3607). The server must chain to a public CA (the public certificate, once one exists)
+or to the platform anchors (the platform-CA certificate it serves for the same name until then). The service's own bearer goes with it. After a 401 it gets a new bearer once.
 The key is never logged.
 
 ## Settings
@@ -158,7 +159,7 @@ mapping defaults.
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `qits.certificates.client.enabled` | unset | Unset: fetch when a TLS listener uses the holder. `true`: fetch from start. `false`: never fetch. |
-| `qits.certificates.client.url` | `https://${QITS_ENVIRONMENT:dev}-qits-certificates:8443/certificates/api/public-certificate` | API A1. Must be `https`. |
+| `qits.certificates.client.url` | unset: `https://certificates.qits.${QITS_DOMAIN}/certificates/api/public-certificate` | API A1. Must be `https`. Without it and without `QITS_DOMAIN` nothing is fetched (an ERROR says so). |
 | `qits.certificates.client.poll` | `10m` | Time between fetches. `0` turns the poll off. |
 | `qits.certificates.client.timeout` | `10s` | One request's timeout. |
 | `qits.certificates.client.any-deployer-pair` | `false` | `true`: serve any pair whose key is its certificate's, and keep readiness UP (see above). |

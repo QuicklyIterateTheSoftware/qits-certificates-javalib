@@ -74,7 +74,7 @@
             <version>${qits.ingress-core.version}</version>
         </dependency>
         <dependency>
-            <!-- PlatformTrust (the anchors the 8443 listener chains to) and OidcBearerSource (the
+            <!-- PlatformTrust (the anchors qits-certificates' platform-CA certificate chains to) and OidcBearerSource (the
                  service's own qits:system bearer from the `qits` oidc client). -->
             <groupId>eu.wohlben.qits</groupId>
             <artifactId>qits-trust-core</artifactId>

@@ -135,9 +135,9 @@ class DeployerFilesTest {
             return enabled;
           }
 
-          public String url() {
+          public Optional<String> url() {
             // Nothing listens there: the loop only retries until shutdown.
-            return "https://127.0.0.1:1/certificates/api/public-certificate";
+            return Optional.of("https://127.0.0.1:1/certificates/api/public-certificate");
           }
 
           public Duration poll() {

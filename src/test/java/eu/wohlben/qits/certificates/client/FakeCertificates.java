@@ -16,7 +16,7 @@ import javax.net.ssl.SSLContext;
 
 /**
  * qits-certificates' A1 on a TLS listener whose certificate the test platform CA signed for {@code
- * localhost}, as the real 8443 listener's chains to the platform anchors.
+ * localhost}, as the real TLS port's platform-CA certificate chains to the platform anchors.
  */
 final class FakeCertificates implements AutoCloseable {
 

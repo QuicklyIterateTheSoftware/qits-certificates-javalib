@@ -73,7 +73,7 @@ class NativeResolutionTest {
   void everyKeyTheServiceSetsWins(Build build) {
     ClientConfig config = resolve(build, SERVICE, Map.of());
     assertEquals(Optional.of(true), config.enabled());
-    assertEquals(SERVICE.get("qits.certificates.client.url"), config.url());
+    assertEquals(Optional.of(SERVICE.get("qits.certificates.client.url")), config.url());
     assertEquals(Duration.ofMinutes(2), config.poll());
     assertEquals(Duration.ofSeconds(3), config.timeout());
   }
@@ -83,17 +83,23 @@ class NativeResolutionTest {
   void withoutTheServiceTheDefaultsApply(Build build) {
     ClientConfig config = resolve(build, Map.of(), Map.of());
     assertEquals(Optional.empty(), config.enabled());
-    assertEquals("https://dev-qits-certificates:8443/certificates/api/public-certificate", config.url());
+    assertEquals(Optional.empty(), config.url());
     assertEquals(Duration.ofMinutes(10), config.poll());
     assertEquals(Duration.ofSeconds(10), config.timeout());
   }
 
   @ParameterizedTest
   @EnumSource(Build.class)
-  void theUrlFollowsTheEnvironmentAndAnEnvironmentVariableBeatsTheFile(Build build) {
+  void anEnvironmentVariableBeatsTheFile(Build build) {
     assertEquals(
-        "https://prod-qits-certificates:8443/certificates/api/public-certificate",
-        resolve(build, Map.of(), Map.of("QITS_ENVIRONMENT", "prod")).url());
+        Optional.of("https://certificates.qits.example.test/certificates/api/public-certificate"),
+        resolve(
+                build,
+                SERVICE,
+                Map.of(
+                    "QITS_CERTIFICATES_CLIENT_URL",
+                    "https://certificates.qits.example.test/certificates/api/public-certificate"))
+            .url());
     assertEquals(
         Optional.of(false),
         resolve(build, SERVICE, Map.of("QITS_CERTIFICATES_CLIENT_ENABLED", "false")).enabled());

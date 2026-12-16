@@ -16,8 +16,9 @@ public interface CertificatesAccess {
   BearerSource.Lookup bearer(boolean fresh);
 
   /**
-   * Checks the server certificate of qits-certificates' 8443 listener: the platform anchors
-   * alone, never a public CA.
+   * Checks the server certificate of qits-certificates' TLS port (qits-3607): the public CAs, for
+   * the public certificate it serves once one exists, and the platform anchors, for the
+   * platform-CA one it serves for the same host name until then.
    */
   X509TrustManager apiTrust();
 

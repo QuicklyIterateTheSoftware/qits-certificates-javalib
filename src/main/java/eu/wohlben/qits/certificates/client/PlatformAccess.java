@@ -37,7 +37,7 @@ public class PlatformAccess implements CertificatesAccess {
 
   @Override
   public X509TrustManager apiTrust() {
-    return trust.anchorsOnly();
+    return trust.trustManager();
   }
 
   @Override
