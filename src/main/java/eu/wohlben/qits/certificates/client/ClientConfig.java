@@ -22,10 +22,13 @@ public interface ClientConfig {
    */
   Optional<Boolean> enabled();
 
-  /** API A1: qits-certificates' 8443 TLS listener, by wire alias. Must be https. */
-  @WithDefault(
-      "https://${QITS_ENVIRONMENT:dev}-qits-certificates:8443/certificates/api/public-certificate")
-  String url();
+  /**
+   * API A1. Must be https. Unset: qits-certificates by its host name on its one TLS port,
+   * {@code https://certificates.qits.${QITS_DOMAIN}/certificates/api/public-certificate}
+   * (qits-3607; {@link PublicCertificateHolder#defaultUrl}). Not a mapping default, because a
+   * service without {@code QITS_DOMAIN} must still start: it then fetches nothing.
+   */
+  Optional<String> url();
 
   /** How often A1 is asked again (with {@code If-None-Match}) once it answered. 0 turns it off. */
   @WithDefault("10m")

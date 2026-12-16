@@ -36,9 +36,10 @@ import org.jboss.logging.Logger;
  *   <li>the deployer's files, {@code QITS_TLS_CERT_FILE} and {@code QITS_TLS_KEY_FILE} (swarm
  *       secrets, or the edge volume's {@code current}). When either variable is set, both files
  *       must be readable and a usable pair, or the service does not start: there is no fallback;
- *   <li>a fetch from qits-certificates (API A1 on 8443), retried from 1 s doubling to 30 s. It
- *       starts at {@link StartupEvent}, never earlier: the TLS listener asks for the certificate
- *       before the oidc client can mint a bearer, and a fetch then would only fail;
+ *   <li>a fetch from qits-certificates (API A1 by its host name on 443), retried from 1 s
+ *       doubling to 30 s. It starts at {@link StartupEvent}, never earlier: the TLS listener asks
+ *       for the certificate before the oidc client can mint a bearer, and a fetch then would
+ *       only fail;
  *   <li>only when neither variable is set and the service turned the holder on itself ({@code
  *       qits.certificates.client.enabled=true}): a self-signed placeholder until the first fetch,
  *       and the readiness check {@code public-certificate} DOWN.
@@ -51,7 +52,9 @@ import org.jboss.logging.Logger;
  * nothing is replaced by a certificate that ends earlier.
  *
  * <p><b>The fetch</b> carries the service's own {@code qits:system} bearer (the {@code qits} oidc
- * client) and goes only to an https URL whose server chains to the platform anchors. Nothing here
+ * client) and goes only to an https URL whose server chains to a public CA or the platform anchors
+ * (before a public certificate exists qits-certificates serves a platform-CA one for its host
+ * name, qits-3607). Nothing here
  * logs the key or puts it in a message.
  */
 @ApplicationScoped
@@ -249,9 +252,17 @@ public class PublicCertificateHolder implements CertificateSource {
     if (current.running()) {
       return;
     }
+    Optional<String> configured = url();
+    if (configured.isEmpty()) {
+      LOG.errorf(
+          "neither qits.certificates.client.url nor %s is set; the public certificate is never"
+              + " fetched",
+          DOMAIN);
+      return;
+    }
     URI url;
     try {
-      url = URI.create(settings.url().strip());
+      url = URI.create(configured.get());
     } catch (RuntimeException malformed) {
       LOG.errorf("qits.certificates.client.url is not a URL; the public certificate is never fetched");
       return;
@@ -310,8 +321,10 @@ public class PublicCertificateHolder implements CertificateSource {
           if (!bearer.present()) {
             throw new IOException("no bearer: " + bearer.reason());
           }
+          String to =
+              url().orElseThrow(() -> new IOException("no certificates API URL: " + DOMAIN + " is not set"));
           return CertificatesApi.get(
-              client, URI.create(settings.url().strip()), bearer.token(), ifNoneMatch, settings.timeout());
+              client, URI.create(to), bearer.token(), ifNoneMatch, settings.timeout());
         };
     return new Keeper(initial, fetcher, access, Instant::now, served, domain, settings.poll());
   }
@@ -458,6 +471,33 @@ public class PublicCertificateHolder implements CertificateSource {
       }
       return new String(read, StandardCharsets.US_ASCII);
     }
+  }
+
+  /**
+   * API A1's URL: {@code qits.certificates.client.url}, else {@link #defaultUrl} under {@code
+   * QITS_DOMAIN}, else empty.
+   */
+  Optional<String> url() {
+    return settings
+        .url()
+        .map(String::strip)
+        .filter(u -> !u.isEmpty())
+        .or(() -> value(DOMAIN).map(PublicCertificateHolder::defaultUrl));
+  }
+
+  /**
+   * qits-certificates' API A1 by its service host name, on its one TLS port (qits-3607): {@code
+   * https://certificates.qits.<domain>/certificates/api/public-certificate}.
+   */
+  public static String defaultUrl(String domain) {
+    String d = domain.strip();
+    while (d.startsWith(".")) {
+      d = d.substring(1);
+    }
+    while (d.endsWith(".")) {
+      d = d.substring(0, d.length() - 1);
+    }
+    return "https://certificates.qits." + d + CertificatesApi.PATH;
   }
 
   Optional<String> value(String name) {

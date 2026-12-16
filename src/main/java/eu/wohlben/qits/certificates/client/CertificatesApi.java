@@ -10,10 +10,11 @@ import java.time.Duration;
 
 /**
  * qits-certificates' API A1, {@code GET /certificates/api/public-certificate}: the public
- * certificate WITH its key, on its 8443 TLS listener only.
+ * certificate WITH its key, on its one TLS port (443) only, by its host name.
  *
  * <p>{@link #get} is the one request. It is public so a consumer pact can run it against a pact
- * mock server; the holder calls it with a client that trusts the platform anchors alone.
+ * mock server; the holder calls it with a client that trusts the public CAs and the platform
+ * anchors.
  */
 public final class CertificatesApi {
 
