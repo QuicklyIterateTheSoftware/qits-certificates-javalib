@@ -19,7 +19,7 @@
          that depends on it. -->
     <groupId>eu.wohlben.qits</groupId>
     <artifactId>qits-certificates-client</artifactId>
-    <version>2026.1218.145600</version>
+    <version>2026.1219.155048</version>
     <packaging>jar</packaging>
     <name>qits-certificates-client</name>
 
